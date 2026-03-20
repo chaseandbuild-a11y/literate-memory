@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Memory Heist</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            color: white;
+            font-family: 'Courier New', monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+        h1 {
+            color: #ff6b6b;
+            text-shadow: 0 0 10px #ff6b6b;
+            margin-bottom: 10px;
+        }
+        #gameContainer {
+            position: relative;
+            border: 3px solid #ff6b6b;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(255, 107, 107, 0.5);
+        }
+        #gameCanvas {
+            display: block;
+            background: #0f0f23;
+        }
+        #ui {
+            margin-top: 20px;
+            text-align: center;
+        }
+        #score, #timer, #streak {
+            font-size: 24px;
+            margin: 10px;
+            color: #4ecdc4;
+        }
+        #controls {
+            margin-top: 20px;
+            font-size: 18px;
+        }
+        button {
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            margin: 5px;
+            border-radius: 5px;
+            font-family: inherit;
+            font-size: 16px;
+            cursor: pointer;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+        button:hover {
+            background: #ff5252;
+            transform: translateY(-2px);
+        }
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            padding: 30px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <h1>🕵️‍♂️ MEMORY HEIST 🕵️‍♂️</h1>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="600" height="500"></canvas>
+        <div id="gameOver">
+            <h2 id="gameOverTitle">GOT CAUGHT! 🚨</h2>
+            <p id="finalScore"></p>
+            <button onclick="startGame()">Heist Again</button>
+        </div>
+    </div>
+    
+    <div id="ui">
+        <div>Score: <span id="score">0</span></div>
+        <div>Time Left: <span id="timer">30</span>s</div>
+        <div>Streak: <span id="streak">0</span></div>
+        <div>Phase: <span id="phase">Memorize</span></div>
+    </div>
+    
+    <div id="controls">
+        <p>🧠 Memorize the layout → ⏳ Map vanishes → 🏃‍♂️ Navigate to vault → 💎 Grab loot!</p>
+        <button id="startBtn" onclick="startGame()">Start Heist</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Game state
+        let gameState = {
+            score: 0,
+            timeLeft: 30,
+            streak: 0,
+            phase: 'waiting', // waiting, memorize, navigate, success
+            mapVisible: true,
+            mapTimer: 0,
+            player: { x: 50, y: 50, size: 12 },
+            vault: { x: 0, y: 0, size: 20, collected: false },
+            guards: [],
+            walls: [],
+            loot: [],
+            keys: {}
+        };
+        
+        let gameInterval, phaseInterval;
+        const GRID_SIZE = 25;
+        const MAP_SHOW_TIME = 4000;
+        const NAVIGATE_TIME = 8000;
+        
+        // Generate random level
+        function generateLevel() {
+            gameState.walls = [];
+            gameState.guards = [];
+            gameState.loot = [];
+            gameState.vault = { x: 0, y: 0, size: 20, collected: false };
+            
+            // Create walls (maze-like)
+            for (let i = 0; i < 15; i++) {
+                gameState.walls.push({
+                    x: Math.random() * (canvas.width - 100) + 50,
+                    y: Math.random() * (canvas.height - 100) + 50,
+                    width: 60 + Math.random() * 40,
+                    height: 20 + Math.random() * 20
+                });
+            }
+            
+            // Vault position (bottom right)
+            gameState.vault.x = canvas.width - 80;
+            gameState.vault.y = canvas.height - 80;
+            
+            // Guards
+            for (let i = 0; i < 3; i++) {
+                gameState.guards.push({
+                    x: 200 + i * 150 + Math.random() * 50,
+                    y: 100 + Math.random() * 200,
+                    size: 15,
+                    patrolX: [200 + i * 150, 250 + i * 150]
+                });
+            }
+            
+            // Loot items
+            for (let i = 0; i < 4; i++) {
+                gameState.loot.push({
+                    x: 100 + i * 120 + Math.random() * 50,
+                    y: 200 + Math.random() * 150,
+                    size: 8,
+                    collected: false
+                });
+            }
+        }
+        
+        function drawMap() {
+            ctx.fillStyle = '#0f0f23';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Grid
+            ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < canvas.width; x += GRID_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y < canvas.height; y += GRID_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+            
+            // Walls
+            ctx.fillStyle = '#8b4513';
+            gameState.walls.forEach(wall => {
+                ctx.fillRect(wall.x, wall.y, wall.width, wall.height);
+            });
+            
+            // Vault
+            ctx.fillStyle = gameState.vault.collected ? '#666' : '#ffd700';
+            ctx.fillRect(gameState.vault.x, gameState.vault.y, gameState.vault.size, gameState.vault.size);
+            ctx.fillStyle = '#000';
+            ctx.font = '12px Courier';
+            ctx.fillText('💎', gameState.vault.x + 5, gameState.vault.y + 15);
+            
+            // Loot
+            gameState.loot.forEach(item => {
+                if (!item.collected) {
+                    ctx.fillStyle = '#00ff88';
+                    ctx.beginPath();
+                    ctx.arc(item.x, item.y, item.size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.font = '10px Courier';
+                    ctx.fillText('💰', item.x - 5, item.y + 3);
+                }
+            });
+            
+            // Guards
+            gameState.guards.forEach(guard => {
+                ctx.fillStyle = '#ff4444';
+                ctx.beginPath();
+                ctx.arc(guard.x, guard.y, guard.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px Courier';
+                ctx.fillText('👮', guard.x - 6, guard.y + 3);
+            });
+            
+            // Player (only during memorize phase)
+            if (gameState.mapVisible) {
+                ctx.fillStyle = '#4ecdc4';
+                ctx.beginPath();
+                ctx.arc(gameState.player.x, gameState.player.y, gameState.player.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#000';
+                ctx.font = '12px Courier';
+                ctx.fillText('🕵️', gameState.player.x - 10, gameState.player.y + 4);
+            }
+        }
+        
+        function updateGuards() {
+            gameState.guards.forEach(guard => {
+                // Simple patrol
+                guard.x += (Math.sin(Date.now() * 0.001 + guard.x) > 0 ? 0.5 : -0.5);
+                if (guard.x < guard.patrolX[0] || guard.x > guard.patrolX[1]) {
+                    guard.x = guard.patrolX[0];
+                }
+            });
+        }
+        
+        function checkCollisions() {
+            const player = gameState.player;
+            
+            // Wall collision
+            for (let wall of gameState.walls) {
+                if (player.x + player.size > wall.x && player.x - player.size < wall.x + wall.width &&
+                    player.y + player.size > wall.y && player.y - player.size < wall.y + wall.height) {
+                    return 'wall';
+                }
+            }
+            
+            // Guard collision
+            for (let guard of gameState.guards) {
+                const dist = Math.hypot(player.x - guard.x, player.y - guard.y);
+                if (dist < player.size + guard.size) {
+                    return 'guard';
+                }
+            }
+            
+            // Vault
+            const vaultDist = Math.hypot(player.x - gameState.vault.x - 10, player.y - gameState.vault.y - 10);
+            if (vaultDist < 20 && !gameState.vault.collected) {
+                gameState.vault.collected = true;
+                gameState.score += 1000;
+                gameState.streak++;
+                nextPhase();
+                return 'vault';
+            }
+            
+            // Loot
+            for (let item of gameState.loot) {
+                if (!item.collected) {
+                    const dist = Math.hypot(player.x - item.x, player.y - item.y);
+                    if (dist < player.size + item.size) {
+                        item.collected = true;
+                        gameState.score += 250;
+                        return 'loot';
+                    }
+                }
+            }
+            
+            return null;
+        }
+        
+        function drawNavigatePhase() {
+            // Darkened map
+            ctx.fillStyle = 'rgba(15, 15, 35, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Player only
+            ctx.fillStyle = '#4ecdc4';
+            ctx.beginPath();
+            ctx.arc(gameState.player.x, gameState.player.y, gameState.player.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#000';
+            ctx.font = '12px Courier';
+            ctx.fillText('🕵️', gameState.player.x - 10, gameState.player.y + 4);
+        }
+        
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            if (gameState.phase === 'memorize') {
+                drawMap();
+            } else if (gameState.phase === 'navigate') {
+                updateGuards();
+                const collision = checkCollisions();
+                if (collision) {
+                    if (collision === 'guard' || collision === 'wall') {
+                        endGame();
+                        return;
+                    }
+                }
+                drawNavigatePhase();
+            }
+            
+            // HUD overlay
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(10, 10, 200, 40);
+            ctx.fillStyle = '#fff';
+            ctx.font = '16px Courier';
+            ctx.fillText(`Phase: ${gameState.phase.toUpperCase()}`, 20, 30);
+            ctx.fillText(`Streak: ${gameState.streak}`, 20, 50);
+        }
+        
+        function nextPhase() {
+            if (gameState.phase === 'memorize') {
+                gameState.phase = 'navigate';
+                gameState.mapVisible = false;
+                document.getElementById('phase').textContent = 'Navigate';
+                phaseInterval = setTimeout(() => {
+                    if (gameState.phase === 'navigate') {
+                        endGame('Time\'s up! Need more practice...');
+                    }
+                }, NAVIGATE_TIME);
+            } else if (gameState.phase === 'navigate') {
+                // Success - shorter next memorize
+                gameState.timeLeft += 5;
+                startMemorizePhase();
+            }
+        }
+        
+        function startMemorizePhase() {
+            gameState.phase = 'memorize';
+            gameState.mapVisible = true;
+            document.getElementById('phase').textContent = 'Memorize';
+            gameState.mapTimer = MAP_SHOW_TIME;
+            
+            const interval = setInterval(() => {
+                gameState.mapTimer -= 16;
+                if (gameState.mapTimer <= 0 || gameState.phase !== 'memorize') {
+                    clearInterval(interval);
+                    nextPhase();
+                }
+            }, 16);
+        }
+        
+        function startGame() {
+            document.getElementById('gameOver').style.display = 'none';
+            document.getElementById('startBtn').disabled = true;
+            
+            gameState = {
+                score: 0,
+                timeLeft: 30,
+                streak: 0,
+                phase: 'memorize',
+                mapVisible: true,
+                player: { x: 50, y: 50, size: 12 },
+                vault: { x: 0, y: 0, size: 20, collected: false },
+                guards: [],
+                walls: [],
+                loot: [],
+                keys: {}
+            };
+            
+            generateLevel();
+            startMemorizePhase();
+            
+            gameInterval = setInterval(gameLoop, 16);
+            const timerInterval = setInterval(() => {
+                gameState.timeLeft -= 1/60;
+                document.getElementById('timer').textContent = Math.ceil(gameState.timeLeft);
+                document.getElementById('score').textContent = gameState.score;
+                document.getElementById('streak').textContent = gameState.streak;
+                
+                if (gameState.timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    endGame('Time ran out!');
+                }
+            }, 16);
+        }
+        
+        function endGame(message = 'GOT CAUGHT!') {
+            clearInterval(gameInterval);
+            if (phaseInterval) clearInterval(phaseInterval);
+            
+            document.getElementById('gameOverTitle').textContent = message;
+            document.getElementById('finalScore').textContent = `Final Score: ${gameState.score}`;
+            document.getElementById('gameOver').style.display = 'block';
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('phase').textContent = 'Game Over';
+        }
+        
+        // Controls
+        const keys = {};
+        document.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+        });
+        document.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+        
+        function updatePlayer() {
+            const speed = 3;
+            if (keys['arrowup'] || keys['w']) gameState.player.y = Math.max(20, gameState.player.y - speed);
+            if (keys['arrowdown'] || keys['s']) gameState.player.y = Math.min(canvas.height - 20, gameState.player.y + speed);
+            if (keys['arrowleft'] || keys['a']) gameState.player.x = Math.max(20, gameState.player.x - speed);
+            if (keys['arrowright'] || keys['d']) gameState.player.x = Math.min(canvas.width - 20, gameState.player.x + speed);
+        }
+        
+        // Game loop includes player update
+        setInterval(() => {
+            if (gameState.phase === 'navigate') {
+                updatePlayer();
+            }
+        }, 16);
+        
+        // Prevent scrolling
+        window.addEventListener('keydown', (e) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+    </script>
+</body>
+</html>
